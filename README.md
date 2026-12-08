@@ -20,7 +20,7 @@ Built as a portfolio project for the classic freelance order:
 ## 🚀 Quick start
 
 ```bash
-git clone https://github.com/pedrosin/dataharvest.git
+git clone https://github.com/ZapHab/dataharvest.git
 cd dataharvest
 pip install -r requirements.txt
 ```

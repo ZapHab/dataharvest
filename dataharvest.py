@@ -122,10 +122,20 @@ def parse_price(value: str) -> float | None:
             number = number.replace(".", "").replace(",", ".")
         else:
             number = number.replace(",", "")
-    elif number.count(",") == 1 and number.rfind(",") == len(number) - 3:
-        number = number.replace(".", "").replace(",", ".")
     elif number.count(",") == 1:
-        number = number.replace(",", ".")
+        sep = number.rfind(",")
+        if sep > 0 and len(number) - sep - 1 == 3:
+            # "1,299" / "12,345": exactly three trailing digits -> thousands
+            number = number.replace(",", "")
+        else:
+            # "12,34" -> decimal comma
+            number = number.replace(",", ".")
+    elif number.count(".") == 1:
+        sep = number.rfind(".")
+        if sep > 0 and len(number) - sep - 1 == 3:
+            # "1.299" -> thousands separator
+            number = number.replace(".", "")
+        # "12.34" is already a valid decimal number
     elif number.count(".") > 1:
         number = number.replace(".", "")
 
@@ -213,6 +223,23 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_") or "column"
 
 
+def sanitize_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection (CSV/Excel).
+
+    A cell like '=HYPERLINK(...)' or '@SUM(1+1)' would be executed by
+    Excel/LibreOffice when the file is opened. Prefixing with a single
+    quote keeps the text visible but inert.
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    # Numeric strings ("-5", "+3.2") are safe: Excel reads them as numbers.
+    if re.fullmatch(r"[+-]?[\d.,\s\u00a0\u202f]+", value):
+        return value
+    if value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def export_csv(records: list[Record], path: Path) -> None:
     if not records:
         raise ValueError("Nothing to export: no records found.")
@@ -227,7 +254,9 @@ def export_csv(records: list[Record], path: Path) -> None:
         writer.writeheader()
         for rec in records:
             row = {"#": rec.position}
-            row.update({c: rec.fields.get(c, "") for c in columns})
+            row.update(
+                {c: sanitize_cell(rec.fields.get(c, "")) for c in columns}
+            )
             writer.writerow(row)
     log.info("wrote %d rows -> %s", len(records), path)
 
@@ -256,7 +285,10 @@ def export_xlsx(records: list[Record], path: Path) -> None:
         for col in columns:
             value = rec.fields.get(col, "")
             numeric = parse_price(str(value))
-            row.append(numeric if numeric is not None and _looks_numeric(value) else value)
+            if numeric is not None and _looks_numeric(value):
+                row.append(numeric)
+            else:
+                row.append(sanitize_cell(value))
         ws.append(row)
     wb.save(path)
     log.info("wrote %d rows -> %s", len(records), path)
